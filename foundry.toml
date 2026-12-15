@@ -15,6 +15,8 @@ fs_permissions = [
   { access = "read", path = "./out/StealthSweep7702.sol" },
   # Lockout.t.sol writes the signatures it makes, so the off chain check can verify them without an EVM
   { access = "read-write", path = "./out/fixtures" },
+  # Permit2Lockout.t.sol etches the mainnet Permit2 runtime code from this file
+  { access = "read", path = "./src/vendor/permit2" },
 ]
 additional_compiler_profiles = [{ name = "ir", via_ir = true, optimizer_runs = 200 }]
 compilation_restrictions = [
@@ -22,4 +24,6 @@ compilation_restrictions = [
   { paths = "test/aa/**", via_ir = true },
   { paths = "src/aa/**", via_ir = true },
   { paths = "test/Lockout.t.sol", via_ir = true },
+  { paths = "src/Permit2Lockout.sol", via_ir = true },
+  { paths = "test/Permit2Lockout.t.sol", via_ir = true },
 ]
