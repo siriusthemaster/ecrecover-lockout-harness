@@ -1,0 +1,49 @@
+{
+  "rpc": "https://rpc.hegota-devnet-0.ethpandaops.io",
+  "chainId": 705632405,
+  "clientVersion": "reth/v2.12.1-0799c5a/x86_64-unknown-linux-gnu",
+  "block": 7698,
+  "blockHash": "0x5491824c2f1662d331f9824f45bbe7a1df44684a048f62b81dffc165a8eb213e",
+  "offchain": {
+    "permit": true,
+    "auth": true
+  },
+  "rows": [
+    {
+      "state": "plain EOA (control)",
+      "code": "0x",
+      "permit": {
+        "ok": true,
+        "text": "settles, destination balance 100 tokens"
+      },
+      "auth": {
+        "ok": true,
+        "text": "settles, destination balance 100 tokens"
+      }
+    },
+    {
+      "state": "EIP-7702 delegation, code 0xef0100 + delegate",
+      "code": "0xef0100000000000000000000000000000000000000dead",
+      "permit": {
+        "ok": true,
+        "text": "settles, destination balance 100 tokens"
+      },
+      "auth": {
+        "ok": true,
+        "text": "settles, destination balance 100 tokens"
+      }
+    },
+    {
+      "state": "EIP-7851 migrated, code 0xef0101 + delegate",
+      "code": "0xef0101000000000000000000000000000000000000dead",
+      "permit": {
+        "ok": false,
+        "text": "reverts: ECDSAInvalidSignature()"
+      },
+      "auth": {
+        "ok": false,
+        "text": "reverts: ECDSAInvalidSignature()"
+      }
+    }
+  ]
+}

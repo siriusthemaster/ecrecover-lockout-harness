@@ -1,0 +1,14 @@
+{
+  "name": "ecrecover-lockout-harness",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "test": "./run.sh",
+    "test:devnet": "./run.sh --devnet"
+  },
+  "dependencies": {
+    "viem": "2.21.54"
+  }
+}
