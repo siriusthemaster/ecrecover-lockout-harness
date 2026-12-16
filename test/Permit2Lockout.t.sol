@@ -4,7 +4,7 @@ pragma solidity ^0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {PermitToken, Auth3009Token, PullDriver} from "../src/LockoutTokens.sol";
-import {IPermit2, Permit2Driver, Ecdsa1271Delegate, UsdcStyleToken, UsdcDriver} from "../src/Permit2Lockout.sol";
+import {IPermit2, Permit2Driver, Ecdsa1271Delegate, NewKey1271Delegate, UsdcStyleToken, UsdcDriver} from "../src/Permit2Lockout.sol";
 
 /// Simulated mode for Uniswap Permit2 (the deployed mainnet code, etched at its canonical address) and a USDC style
 /// EIP-3009 token, next to the EIP-2612 and EIP-3009 tokens of Lockout.t.sol. Same idea: one ECDSA signature made while
@@ -48,9 +48,14 @@ contract Permit2LockoutTest is Test {
     PermitToken p2Token; // plain ERC-20 the Permit2 flows move
     Permit2Driver p2Driver;
     Ecdsa1271Delegate delegate1271;
+    // the healthy delegate: ERC-1271 over the account's new key (a key whose own account has no code)
+    uint256 constant NEW_KEY_PK = 0x0E3C0000000000000000000000000000000000000000000000000000000000AB;
+    NewKey1271Delegate delegateNewKey;
 
     struct Sig { bytes32 digest; uint8 v; bytes32 r; bytes32 s; }
     Sig sPermit; Sig sAuth; Sig sUsdc; Sig sP2Sig; Sig sP2Allow;
+    // the same three ERC-1271 capable digests, signed by the new key after the migration
+    Sig nUsdc; Sig nP2Sig; Sig nP2Allow;
 
     function setUp() public {
         owner = vm.addr(OWNER_PK);
@@ -64,6 +69,7 @@ contract Permit2LockoutTest is Test {
         p2Token = new PermitToken();
         p2Driver = new Permit2Driver();
         delegate1271 = new Ecdsa1271Delegate();
+        delegateNewKey = new NewKey1271Delegate(vm.addr(NEW_KEY_PK));
         permitToken.mint(owner, 1000 ether);
         authToken.mint(owner, 1000 ether);
         usdc.mint(owner, 1000 ether);
@@ -79,6 +85,9 @@ contract Permit2LockoutTest is Test {
         sUsdc = _sign(_usdcDigest());
         sP2Sig = _sign(_p2SigDigest());
         sP2Allow = _sign(_p2AllowDigest());
+        nUsdc = _signWith(NEW_KEY_PK, sUsdc.digest);
+        nP2Sig = _signWith(NEW_KEY_PK, sP2Sig.digest);
+        nP2Allow = _signWith(NEW_KEY_PK, sP2Allow.digest);
     }
 
     // ---------------------------------------------------------------- digests (EIP-712, built by hand, not by the contracts)
@@ -86,6 +95,11 @@ contract Permit2LockoutTest is Test {
     function _sign(bytes32 digest) internal pure returns (Sig memory x) {
         x.digest = digest;
         (x.v, x.r, x.s) = vm.sign(OWNER_PK, digest);
+    }
+
+    function _signWith(uint256 pk, bytes32 digest) internal pure returns (Sig memory x) {
+        x.digest = digest;
+        (x.v, x.r, x.s) = vm.sign(pk, digest);
     }
 
     function _bytes(Sig memory x) internal pure returns (bytes memory) {
@@ -129,16 +143,22 @@ contract Permit2LockoutTest is Test {
     // ---------------------------------------------------------------- submit helpers (low level, so the revert data can be read)
 
     function _submit(uint256 family) internal returns (bool ok, bytes memory ret) {
+        return _submit(family, false);
+    }
+
+    /// newKey: the ERC-1271 capable families (USDC style, both Permit2 flows) carry the new key's signature instead of
+    /// the old one. EIP-2612 and ECDSA only EIP-3009 cannot take anything but the old key's signature.
+    function _submit(uint256 family, bool newKey) internal returns (bool ok, bytes memory ret) {
         if (family == 0) {
             return address(driver).call(abi.encodeCall(PullDriver.permitAndPull, (permitToken, owner, VALUE, DEADLINE, sPermit.v, sPermit.r, sPermit.s, DEST)));
         } else if (family == 1) {
             return address(driver).call(abi.encodeCall(PullDriver.authorize3009, (authToken, owner, DEST, VALUE, 0, DEADLINE, NONCE_3009, sAuth.v, sAuth.r, sAuth.s)));
         } else if (family == 2) {
-            return address(usdcDriver).call(abi.encodeCall(UsdcDriver.authorize, (usdc, owner, DEST, VALUE, 0, DEADLINE, NONCE_3009, _bytes(sUsdc))));
+            return address(usdcDriver).call(abi.encodeCall(UsdcDriver.authorize, (usdc, owner, DEST, VALUE, 0, DEADLINE, NONCE_3009, _bytes(newKey ? nUsdc : sUsdc))));
         } else if (family == 3) {
-            return address(p2Driver).call(abi.encodeCall(Permit2Driver.sigTransfer, (P2, address(p2Token), VALUE, 0, DEADLINE, owner, _bytes(sP2Sig), DEST)));
+            return address(p2Driver).call(abi.encodeCall(Permit2Driver.sigTransfer, (P2, address(p2Token), VALUE, 0, DEADLINE, owner, _bytes(newKey ? nP2Sig : sP2Sig), DEST)));
         } else {
-            return address(p2Driver).call(abi.encodeCall(Permit2Driver.allowancePermitAndPull, (P2, address(p2Token), uint160(VALUE), uint48(DEADLINE), 0, DEADLINE, owner, _bytes(sP2Allow), DEST)));
+            return address(p2Driver).call(abi.encodeCall(Permit2Driver.allowancePermitAndPull, (P2, address(p2Token), uint160(VALUE), uint48(DEADLINE), 0, DEADLINE, owner, _bytes(newKey ? nP2Allow : sP2Allow), DEST)));
         }
     }
 
@@ -309,6 +329,49 @@ contract Permit2LockoutTest is Test {
         _assertNothingMoved(2);
     }
 
+    // ---------------------------------------------------------------- healthy delegate (migrated, ERC-1271 over the new key)
+
+    function test_healthyDelegate_newKeyHasNoCode_andOldSigIsRejectedByIt() public view {
+        assertEq(vm.addr(NEW_KEY_PK).code.length, 0);
+        assertEq(delegateNewKey.newKey(), vm.addr(NEW_KEY_PK));
+        assertEq(delegateNewKey.isValidSignature(sUsdc.digest, _bytes(sUsdc)), bytes4(0xffffffff));
+        assertEq(delegateNewKey.isValidSignature(nUsdc.digest, _bytes(nUsdc)), bytes4(0x1626ba7e));
+    }
+
+    /// Migrated (modelled) with the healthy delegate: the three ERC-1271 capable paths settle with the new key's
+    /// signature, the two ECDSA only paths still revert with ECDSAInvalidSignature() (they never ask the account).
+    function test_healthyDelegate_migrated_erc1271Paths_settle_ecdsaOnlyPaths_revert() public {
+        for (uint256 f = 0; f < 5; f++) {
+            uint256 snap = vm.snapshotState();
+            _delegateTo(address(delegateNewKey));
+            _ecrecoverEmpty();
+            (bool ok, bytes memory ret) = _submit(f, true);
+            if (f >= 2) {
+                assertTrue(ok, _fname(f));
+                assertEq(_moved(f), VALUE);
+            } else {
+                assertFalse(ok, _fname(f));
+                assertEq(_selector(ret), ECDSA.ECDSAInvalidSignature.selector);
+                assertEq(_moved(f), 0);
+            }
+            vm.revertToState(snap);
+            vm.clearMockedCalls();
+        }
+    }
+
+    /// The old key's signature does not pass the healthy delegate: once the delegate is right, a leaked old key cannot
+    /// move funds through Permit2 or a USDC style token.
+    function test_healthyDelegate_migrated_oldKeySig_reverts() public {
+        _delegateTo(address(delegateNewKey));
+        _ecrecoverEmpty();
+        (bool ok, bytes memory ret) = _submit(3, false);
+        assertFalse(ok);
+        assertEq(_selector(ret), bytes4(keccak256("InvalidContractSignature()")));
+        (ok, ret) = _submit(2, false);
+        assertFalse(ok);
+        assertEq(_errorString(ret), "FiatTokenV2: invalid signature");
+    }
+
     function _errorString(bytes memory ret) internal pure returns (string memory s) {
         if (ret.length < 4 || _selector(ret) != 0x08c379a0) return "";
         bytes memory body = new bytes(ret.length - 4);
@@ -335,20 +398,21 @@ contract Permit2LockoutTest is Test {
         return "unknown";
     }
 
-    /// 6 account states x 5 token families. Writes out/fixtures/x402-simulated.json. The assertions pin the cells the
+    /// 7 account states x 5 token families. Writes out/fixtures/x402-simulated.json. The assertions pin the cells the
     /// README quotes; the file has every cell.
     function test_zz_write_x402_matrix() public {
         vm.createDir("out/fixtures", true);
-        string[6] memory vname = ["control_plain_eoa", "no_code_ecrecover_empty", "code_no1271_delegate_ecrecover_normal", "code_no1271_delegate_ecrecover_empty", "code_ecdsa1271_delegate_ecrecover_normal", "code_ecdsa1271_delegate_ecrecover_empty"];
+        string[7] memory vname = ["control_plain_eoa", "no_code_ecrecover_empty", "code_no1271_delegate_ecrecover_normal", "code_no1271_delegate_ecrecover_empty", "code_ecdsa1271_delegate_ecrecover_normal", "code_ecdsa1271_delegate_ecrecover_empty", "code_newkey1271_delegate_ecrecover_empty"];
         string memory all;
-        for (uint256 v = 0; v < 6; v++) {
+        for (uint256 v = 0; v < 7; v++) {
             for (uint256 f = 0; f < 5; f++) {
                 uint256 snap = vm.snapshotState();
                 if (v == 1) _ecrecoverEmpty();
                 if (v == 2 || v == 3) _delegateTo(NO_1271_DELEGATE);
                 if (v == 4 || v == 5) _delegateTo(address(delegate1271));
-                if (v == 3 || v == 5) _ecrecoverEmpty();
-                (bool ok, bytes memory ret) = _submit(f);
+                if (v == 6) _delegateTo(address(delegateNewKey));
+                if (v == 3 || v == 5 || v == 6) _ecrecoverEmpty();
+                (bool ok, bytes memory ret) = _submit(f, v == 6);
                 string memory key = string.concat(vname[v], "|", _fname(f));
                 vm.serializeString(key, "state", vname[v]);
                 vm.serializeString(key, "family", _fname(f));
@@ -362,6 +426,7 @@ contract Permit2LockoutTest is Test {
                 if (v == 5 && f == 2) assertEq(_errorString(ret), "FiatTokenV2: invalid signature");
                 if (v == 5 && f == 3) assertEq(_selector(ret), bytes4(keccak256("InvalidContractSignature()")));
                 if (v == 5 && (f == 0 || f == 1)) assertEq(_selector(ret), ECDSA.ECDSAInvalidSignature.selector);
+                if (v == 6) assertEq(ok, f >= 2);
                 vm.revertToState(snap);
                 vm.clearMockedCalls();
             }

@@ -5,10 +5,13 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export PATH="$HOME/.foundry/bin:$PATH"
 
+# ./run.sh --forwarder [--client PATTERN] [--block-hash H]: the forwarder and vouch case (cases/forwarder-vouch), devnet, read only
+if [ "${1:-}" = "--forwarder" ]; then exec cases/forwarder-vouch/run.sh "${@:2}"; fi
+
 [ -f lib/forge-std/src/Test.sol ] || git submodule update --init --recursive
 npm ci --silent
 
-echo "== simulated mode: 13 fork semantics tests + 7 lockout + 15 Permit2 tests (forge) =="
+echo "== simulated mode: 13 fork semantics tests + 7 lockout + 18 Permit2 tests (forge) =="
 forge build >/dev/null
 forge test
 echo
