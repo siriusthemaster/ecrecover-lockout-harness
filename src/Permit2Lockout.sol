@@ -68,6 +68,25 @@ contract Ecdsa1271Delegate {
     }
 }
 
+/// The healthy delegate: what a migrated account should point to. Its ERC-1271 accepts a signature by the account's NEW
+/// key (newKey, set at construction), never by the old key of the account itself. Here the new key is an ECDSA key
+/// whose own account has no code, so ecrecover still answers for it under EIP-8151. It stands in for a post-quantum
+/// verifier (same pattern as the wallet mock in mortezashojaei/pqai-signature-paths). For an EIP-7702 or EIP-7851
+/// account the code runs in the account's context, so the key lives in the delegate's code (immutable), not in storage.
+contract NewKey1271Delegate {
+    bytes4 internal constant MAGIC = 0x1626ba7e;
+    address public immutable newKey;
+
+    constructor(address newKey_) {
+        newKey = newKey_;
+    }
+
+    function isValidSignature(bytes32 hash, bytes calldata signature) external view returns (bytes4) {
+        (address signer, ECDSA.RecoverError err,) = ECDSA.tryRecover(hash, signature);
+        return (err == ECDSA.RecoverError.NoError && signer == newKey && signer != address(0)) ? MAGIC : bytes4(0xffffffff);
+    }
+}
+
 /// EIP-3009 token with the USDC (Circle FiatTokenV2) signature path: transferWithAuthorization(bytes signature) checks
 /// `SignatureChecker.isValidSignatureNow(from, digest, signature)`: if `from` has code, ERC-1271 only (staticcall,
 /// result must be the magic value), otherwise ECRecover.recover(digest, signature) == from. Failure text is
