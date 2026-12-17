@@ -27,3 +27,11 @@ compilation_restrictions = [
   { paths = "src/Permit2Lockout.sol", via_ir = true },
   { paths = "test/Permit2Lockout.t.sol", via_ir = true },
 ]
+
+[profile.vouch]
+src = "cases/vouch-precompile/src"
+test = "cases/vouch-precompile/test"
+out = "out-vouch"
+libs = ["lib"]
+solc_version = "0.8.28"
+evm_version = "prague"
